@@ -1,1 +1,119 @@
+name: Build D3BOL Xray for M1
 
+on:
+  workflow_dispatch:
+    inputs:
+      xray_version:
+        description: "Xray-core tag"
+        default: "v26.11.9"
+        required: true
+      goarm:
+        description: "ARM version (7 for Netgear M1)"
+        default: "7"
+        required: true
+      upx:
+        description: "Compress with UPX (smaller file)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Xray-core
+        uses: actions/checkout@v4
+        with:
+          repository: XTLS/Xray-core
+          ref: ${{ inputs.xray_version }}
+          path: xray-src
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: xray-src/go.mod
+          cache-dependency-path: xray-src/go.sum
+
+      - name: Write D3BOL lite distro
+        run: |
+          cat > xray-src/main/distro/all/all.go <<'EOF'
+          package all
+
+          import (
+              _ "github.com/xtls/xray-core/app/dispatcher"
+              _ "github.com/xtls/xray-core/app/proxyman/inbound"
+              _ "github.com/xtls/xray-core/app/proxyman/outbound"
+
+              _ "github.com/xtls/xray-core/app/dns"
+              _ "github.com/xtls/xray-core/app/geodata"
+              _ "github.com/xtls/xray-core/app/log"
+              _ "github.com/xtls/xray-core/app/policy"
+              _ "github.com/xtls/xray-core/app/router"
+              _ "github.com/xtls/xray-core/app/stats"
+
+              _ "github.com/xtls/xray-core/transport/internet/tagged/taggedimpl"
+
+              _ "github.com/xtls/xray-core/proxy/dokodemo"
+              _ "github.com/xtls/xray-core/proxy/freedom"
+              _ "github.com/xtls/xray-core/proxy/socks"
+              _ "github.com/xtls/xray-core/proxy/vless/outbound"
+
+              _ "github.com/xtls/xray-core/transport/internet/reality"
+              _ "github.com/xtls/xray-core/transport/internet/tcp"
+              _ "github.com/xtls/xray-core/transport/internet/tls"
+              _ "github.com/xtls/xray-core/transport/internet/udp"
+              _ "github.com/xtls/xray-core/transport/internet/websocket"
+
+              _ "github.com/xtls/xray-core/transport/internet/headers/http"
+              _ "github.com/xtls/xray-core/transport/internet/headers/noop"
+
+              _ "github.com/xtls/xray-core/main/json"
+              _ "github.com/xtls/xray-core/main/confloader/external"
+              _ "github.com/xtls/xray-core/main/commands/all"
+          )
+          EOF
+          echo "=== all.go ==="
+          cat xray-src/main/distro/all/all.go
+
+      - name: Build xray-lite (ARMv${{ inputs.goarm }})
+        working-directory: xray-src
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: arm
+          GOARM: ${{ inputs.goarm }}
+        run: |
+          go build -o ../xray -trimpath -buildvcs=false \
+            -ldflags="-X github.com/xtls/xray-core/core.build=D3BOL -s -w -buildid=" ./main
+          ls -la ../xray
+
+      - name: UPX compress
+        if: ${{ inputs.upx }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y upx-ucl
+          upx --best --lzma xray
+          ls -la xray
+
+      - name: Smoke test under QEMU
+        run: |
+          sudo apt-get update && sudo apt-get install -y qemu-user-static
+          qemu-arm-static ./xray version
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xray-lite-armv${{ inputs.goarm }}
+          path: xray
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum xray > SHA256SUMS.txt
+          TAG="m1-${{ inputs.xray_version }}-r${{ github.run_number }}"
+          gh release create "$TAG" xray SHA256SUMS.txt \
+            --title "D3BOL M1 Xray ${{ inputs.xray_version }}" \
+            --notes "Lite VLESS-only Xray for ARMv${{ inputs.goarm }} (Netgear M1). Download the 'xray' asset."
+            
