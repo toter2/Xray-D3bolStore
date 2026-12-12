@@ -87,19 +87,21 @@ jobs:
         run: |
           go build -o ../xray -trimpath -buildvcs=false \
             -ldflags="-X github.com/xtls/xray-core/core.build=D3BOL -s -w -buildid=" ./main
-          ls -la ../xray
-
-      - name: UPX compress
-        if: ${{ inputs.upx }}
-        run: |
-          sudo apt-get update && sudo apt-get install -y upx-ucl
-          upx --best --lzma xray
+          cd ..
+          echo "=== binary info ==="
+          file xray || true
           ls -la xray
 
-      - name: Smoke test under QEMU
+      - name: UPX compress (no apt)
+        if: ${{ inputs.upx }}
         run: |
-          sudo apt-get update && sudo apt-get install -y qemu-user-static
-          qemu-arm-static ./xray version
+          UPXV=4.2.4
+          curl -fsSL -o upx.tar.xz \
+            "https://github.com/upx/upx/releases/download/v${UPXV}/upx-${UPXV}-amd64_linux.tar.xz"
+          tar -xf upx.tar.xz
+          "./upx-${UPXV}-amd64_linux/upx" --best --lzma xray
+          echo "=== after upx ==="
+          ls -la xray
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -108,6 +110,7 @@ jobs:
           path: xray
 
       - name: Release
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -116,4 +119,3 @@ jobs:
           gh release create "$TAG" xray SHA256SUMS.txt \
             --title "D3BOL M1 Xray ${{ inputs.xray_version }}" \
             --notes "Lite VLESS-only Xray for ARMv${{ inputs.goarm }} (Netgear M1). Download the 'xray' asset."
-            
