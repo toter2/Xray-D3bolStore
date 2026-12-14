@@ -77,6 +77,36 @@ jobs:
           echo "=== all.go ==="
           cat xray-src/main/distro/all/all.go
 
+      - name: Remove VLESS no-TLS restriction (D3BOL clean-IP)
+        working-directory: xray-src
+        run: |
+          set -e
+          # locate the file that enforces: "vless without TLS ... prohibited unless ... private IP or domain"
+          F=$(grep -rl "func validateOutboundTransportSecurity" --include=*.go . | head -1)
+          if [ -z "$F" ]; then
+            F=$(grep -rl "prohibited unless the server address" --include=*.go . | head -1)
+          fi
+          if [ -z "$F" ]; then
+            echo "ERROR: transport-security check not found in this Xray version."
+            echo "Searching for any similar message:"
+            grep -rn "without TLS" --include=*.go . || true
+            exit 1
+          fi
+          echo "PATCHING FILE: $F"
+          echo "--- BEFORE ---"
+          grep -n "validateOutboundTransportSecurity\|prohibited unless the server address" "$F" || true
+
+          # Make the whole validator a no-op: inject 'return nil' right after its opening brace.
+          perl -0777 -pi -e 's/(func[^\n]*validateOutboundTransportSecurity\([^)]*\)[^{\n]*\{)/$1 return nil;/' "$F"
+
+          # Belt-and-suspenders: if the message still returns an error on its own line, neutralize that too.
+          perl -0777 -pi -e 's/^([ \t]*)return [^\n]*prohibited unless the server address[^\n]*$/$1return nil/m' "$F"
+
+          echo "--- AFTER ---"
+          grep -n "validateOutboundTransportSecurity\|return nil\|prohibited unless the server address" "$F" | head -20
+          echo "Verifying Go still formats:"
+          gofmt -l "$F" || true
+
       - name: Build xray-lite (ARMv${{ inputs.goarm }})
         working-directory: xray-src
         env:
