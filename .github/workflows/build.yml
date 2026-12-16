@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       xray_version:
-        description: "Xray-core tag"
-        default: "v26.11.9"
+        description: "Xray-core tag (old ones work too: v1.8.24, v24.12.31, v25.x ...)"
+        default: "v1.8.24"
         required: true
       goarm:
         description: "ARM version (7 for Netgear M1)"
@@ -74,8 +74,17 @@ jobs:
               _ "github.com/xtls/xray-core/main/commands/all"
           )
           EOF
+          # older Xray versions miss some packages (e.g. app/geodata): drop those imports
+          cd xray-src
+          for pkg in $(grep -o '"github.com/xtls/xray-core/[^"]*"' main/distro/all/all.go | tr -d '"'); do
+            d="${pkg#github.com/xtls/xray-core/}"
+            if [ ! -d "$d" ]; then
+              echo "not in this version, removing import: $d"
+              grep -v "\"$pkg\"" main/distro/all/all.go > /tmp/all.go && mv /tmp/all.go main/distro/all/all.go
+            fi
+          done
           echo "=== all.go ==="
-          cat xray-src/main/distro/all/all.go
+          cat main/distro/all/all.go
 
       - name: Remove VLESS no-TLS restriction (D3BOL clean-IP)
         working-directory: xray-src
@@ -87,10 +96,9 @@ jobs:
             F=$(grep -rl "prohibited unless the server address" --include=*.go . | head -1)
           fi
           if [ -z "$F" ]; then
-            echo "ERROR: transport-security check not found in this Xray version."
-            echo "Searching for any similar message:"
+            echo "This Xray version has no no-TLS restriction: nothing to patch."
             grep -rn "without TLS" --include=*.go . || true
-            exit 1
+            exit 0
           fi
           echo "PATCHING FILE: $F"
           echo "--- BEFORE ---"
@@ -121,6 +129,22 @@ jobs:
           echo "=== binary info ==="
           file xray || true
           ls -la xray
+
+      - name: Smoke test (QEMU) with a D3BOL-style ws config
+        run: |
+          sudo apt-get install -y qemu-user-static >/dev/null 2>&1 || { sudo apt-get update >/dev/null && sudo apt-get install -y qemu-user-static >/dev/null; }
+          qemu-arm-static ./xray version
+          cat > t.json <<'EOF'
+          {"log":{"loglevel":"warning"},
+           "inbounds":[{"tag":"tp-tcp","port":12346,"listen":"0.0.0.0","protocol":"dokodemo-door","settings":{"network":"tcp","followRedirect":true},"streamSettings":{"sockopt":{"tproxy":"redirect"}}},
+                       {"tag":"tp-udp","port":12345,"listen":"0.0.0.0","protocol":"dokodemo-door","settings":{"network":"udp","followRedirect":true},"streamSettings":{"sockopt":{"tproxy":"tproxy"}}}],
+           "outbounds":[{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"104.18.27.180","port":80,"users":[{"id":"11111111-2222-3333-4444-555555555555","encryption":"none"}]}]},
+                         "streamSettings":{"network":"ws","wsSettings":{"path":"/","host":"example.com"},"security":"none","sockopt":{"mark":255}}},
+                        {"tag":"direct","protocol":"freedom"}],
+           "policy":{"levels":{"0":{"bufferSize":256}}}}
+          EOF
+          qemu-arm-static ./xray run -test -c t.json
+          echo "SMOKE TEST OK: clean-IP ws config accepted"
 
       - name: UPX compress (no apt)
         if: ${{ inputs.upx }}
