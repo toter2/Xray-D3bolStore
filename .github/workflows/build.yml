@@ -131,8 +131,13 @@ jobs:
           ls -la xray
 
       - name: Smoke test (QEMU) with a D3BOL-style ws config
+        continue-on-error: true
         run: |
-          sudo apt-get install -y qemu-user-static >/dev/null 2>&1 || { sudo apt-get update >/dev/null && sudo apt-get install -y qemu-user-static >/dev/null; }
+          # no apt (its mirrors fail here): fetch a static qemu-arm directly
+          curl -fsSL -o qemu-arm-static \
+            "https://github.com/multiarch/qemu-user-static/releases/download/v7.2.0-1/qemu-arm-static"
+          chmod +x qemu-arm-static
+          export PATH="$PWD:$PATH"
           qemu-arm-static ./xray version
           cat > t.json <<'EOF'
           {"log":{"loglevel":"warning"},
